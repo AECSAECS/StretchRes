@@ -1,4 +1,5 @@
-// Main window: create custom resolutions so games can use them. Never changes the desktop resolution.
+// Main window: create custom resolutions so games can use them. The desktop resolution only changes
+// through the "Use on desktop" toggle, for games that always run at the desktop resolution (borderless).
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -17,6 +18,8 @@ namespace StretchRes
         StatCard cW, cH, cHz;
         Segmented seg;
         FlatButton bSave, bDelete;
+        Toggle tDesktop;
+        Mode? nativeMode; // desktop mode to restore when "Use on desktop" is turned off
 
         public MainForm()
         {
@@ -66,8 +69,11 @@ namespace StretchRes
             Controls.Add(seg);
 
             var row = new RoundPanel { Location = new Point(x, S(192)), Size = new Size(w, S(38)), BackColor = Ui.Bg };
-            row.Controls.Add(new Label { Text = Ui.GlyphInfo, Font = Ui.Icon, ForeColor = Ui.Muted, BackColor = Ui.Card, AutoSize = true, Location = new Point(S(10), S(11)) });
-            row.Controls.Add(new Label { Text = "In-game, pick the resolution in exclusive Fullscreen (borderless adds black bars).", Font = Ui.Label9, ForeColor = Ui.SegText, BackColor = Ui.Card, AutoSize = true, Location = new Point(S(32), S(10)) });
+            row.Controls.Add(new Label { Text = "Use on desktop", Font = Ui.BodySemi, ForeColor = Ui.Text, BackColor = Ui.Card, AutoSize = true, Location = new Point(S(12), S(9)) });
+            row.Controls.Add(new Label { Text = "for borderless games (no black bars)", Font = Ui.Label9, ForeColor = Ui.Muted, BackColor = Ui.Card, AutoSize = true, Location = new Point(S(130), S(10)) });
+            tDesktop = new Toggle { Location = new Point(w - S(52), S(9)), Size = new Size(S(40), S(20)) };
+            tDesktop.CheckedChanged += (s, e) => DoDesktop();
+            row.Controls.Add(tDesktop);
             Controls.Add(row);
 
             bDelete = new FlatButton { Text = "Delete", Glyph = Ui.GlyphDelete, Location = new Point(x + w - S(110), S(244)), Size = new Size(S(110), S(40)) };
@@ -98,8 +104,86 @@ namespace StretchRes
             lblSub.Text = (string.IsNullOrEmpty(display.MonitorName) ? "Display" : display.MonitorName) + " · " + display.Width + "×" + display.Height + " @ " + display.Hz + " Hz  ▾";
             var sc = Controller.GetScale(display);
             seg.SelectedIndex = sc.HasValue ? (int)sc.Value : -1;
+            nativeMode = null;
+            var cur = Native.GetCurrentMode(display.GdiName);
+            var nat = NativeMode();
+            tDesktop.Checked = nat.Width > 0 && (cur.Width != nat.Width || cur.Height != nat.Height);
             ReloadList(null);
             NewResolution();
+            if (tDesktop.Checked)
+            {
+                // Show the resolution the desktop is stretched to.
+                for (int i = 0; i < list.Items.Count; i++)
+                    if (list.Items[i].Mode.Width == cur.Width && list.Items[i].Mode.Height == cur.Height) list.SelectedIndex = i;
+                if (list.SelectedIndex >= 0) ShowSelected(); else { cW.Value = cur.Width; cH.Value = cur.Height; }
+            }
+        }
+
+        /// <summary>The panel's native mode: the largest resolution at its highest refresh rate.</summary>
+        Mode NativeMode()
+        {
+            var best = new Mode();
+            foreach (var m in Native.GetModes(display.GdiName))
+            {
+                long a = (long)m.Width * m.Height, b = (long)best.Width * best.Height;
+                if (a > b || (a == b && m.Hz > best.Hz)) best = m;
+            }
+            return best;
+        }
+
+        void RefreshDisplay()
+        {
+            displays = Native.GetDisplays();
+            var d = displays.Find(x => x.GdiName == display.GdiName);
+            if (d != null) display = d;
+            lblSub.Text = (string.IsNullOrEmpty(display.MonitorName) ? "Display" : display.MonitorName) + " · " + display.Width + "×" + display.Height + " @ " + display.Hz + " Hz  ▾";
+        }
+
+        void DoDesktop()
+        {
+            if (display == null) { tDesktop.Checked = false; return; }
+            bool on = tDesktop.Checked;
+            Busy(() =>
+            {
+                var cur = Native.GetCurrentMode(display.GdiName);
+                Mode target;
+                if (on)
+                {
+                    int w = cW.Value, h = cH.Value;
+                    // Keep the panel's refresh rate if the resolution offers it, otherwise use its highest.
+                    int hz = 0;
+                    foreach (var m in Native.GetModes(display.GdiName))
+                        if (m.Width == w && m.Height == h && (m.Hz == cur.Hz || (hz != cur.Hz && m.Hz > hz))) hz = m.Hz;
+                    if (hz == 0)
+                    {
+                        tDesktop.Checked = false;
+                        Status(w + "×" + h + " isn't available yet. Click Save resolution first.", true);
+                        return;
+                    }
+                    if (cur.Width == w && cur.Height == h) { Status("The desktop is already " + w + "×" + h + ".", false); return; }
+                    var nat = NativeMode();
+                    nativeMode = (cur.Width == nat.Width && cur.Height == nat.Height) ? cur : nat;
+                    target = new Mode { Width = w, Height = h, Hz = hz };
+                }
+                else
+                    target = nativeMode ?? NativeMode();
+
+                // Not saved to the registry: a restart or sign-out also returns to normal.
+                string err = Native.SetMode(display.GdiName, target.Width, target.Height, target.Hz, false);
+                if (err != null) { tDesktop.Checked = !on; Status(err, true); return; }
+                if (on && !ConfirmForm.Ask(this))
+                {
+                    Native.SetMode(display.GdiName, cur.Width, cur.Height, cur.Hz, false);
+                    tDesktop.Checked = false;
+                    RefreshDisplay();
+                    Status("Reverted to " + cur.Width + "×" + cur.Height + " @ " + cur.Hz + " Hz.", false);
+                    return;
+                }
+                if (!on) nativeMode = null;
+                RefreshDisplay();
+                Status(on ? "Desktop is now " + target.Width + "×" + target.Height + " @ " + target.Hz + " Hz. Start the game; turn this off when you're done."
+                          : "Desktop is back to " + target.Width + "×" + target.Height + " @ " + target.Hz + " Hz.", false);
+            });
         }
 
         void ReloadList(Mode? select)
