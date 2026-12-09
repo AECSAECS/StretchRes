@@ -204,36 +204,20 @@ namespace StretchRes
         }
     }
 
-    class Toggle : UiControl
+    /// <summary>Wide card that opens a menu: big value on the left, a hint below it, a chevron on the right.</summary>
+    class DropButton : UiControl
     {
-        bool _on;
-        public event EventHandler CheckedChanged;
-        public bool Checked { get { return _on; } set { if (_on != value) { _on = value; Invalidate(); } } }
-        protected override void OnClick(EventArgs e)
-        {
-            _on = !_on; Invalidate();
-            if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
-            base.OnClick(e);
-        }
+        string _sub = "";
+        public string Sub { get { return _sub; } set { _sub = value ?? ""; Invalidate(); } }
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = Begin(e);
-            int h = Height, w = Width;
-            Ui.Fill(g, _on ? (Hot ? Ui.AccentHover : Ui.Accent) : (Hot ? Ui.DashedText : Ui.Dashed), new Rectangle(0, 0, w, h), h / 2);
-            int k = h - Ui.S(4);
-            int x = _on ? w - k - Ui.S(2) : Ui.S(2);
-            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, x, Ui.S(2), k - 1, k - 1);
-        }
-    }
-
-    class Badge : UiControl
-    {
-        public Badge() { Cursor = Cursors.Default; }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = Begin(e);
-            Ui.Fill(g, Ui.BadgeBg, ClientRectangle, Ui.S(6));
-            Ui.Text_(g, Text, Ui.Label9, ClientRectangle, Ui.BadgeText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            Ui.Fill(g, Hot ? Ui.CardHover : Ui.Card, ClientRectangle, Ui.S(8));
+            int pad = Ui.S(14);
+            Ui.Text_(g, Text, Ui.Value, new Rectangle(pad, Ui.S(7), Width - pad * 3, Ui.S(24)), Ui.Text, TextFormatFlags.Left);
+            Ui.Text_(g, _sub, Ui.Small, new Rectangle(pad, Ui.S(31), Width - pad * 3, Ui.S(16)), Ui.Sub, TextFormatFlags.Left);
+            Ui.Text_(g, Ui.GlyphDown, Ui.Icon, new Rectangle(Width - pad - Ui.S(14), 0, Ui.S(16), Height), Ui.SegText, TextFormatFlags.VerticalCenter);
         }
     }
 
@@ -280,97 +264,5 @@ namespace StretchRes
         }
 
         public void Reject(int old) { _value = old; box.Text = old.ToString(); }
-    }
-
-    class SideItem
-    {
-        public string Title, Sub;
-        public Mode Mode;
-    }
-
-    /// <summary>Sidebar list with a dashed "new" button at the end.</summary>
-    class SideList : UiControl
-    {
-        public List<SideItem> Items = new List<SideItem>();
-        public string Header = "Your resolutions", NewText = "New resolution", EmptyText = "None yet";
-        public event EventHandler SelectionChanged, NewClicked;
-        int _sel = -1, _hover = -1, _scroll;
-        bool _hoverNew;
-
-        public int SelectedIndex
-        {
-            get { return _sel; }
-            set { _sel = value; Invalidate(); }
-        }
-
-        int Top0 { get { return Ui.S(36) - _scroll; } }
-        Rectangle ItemRect(int i) { return new Rectangle(Ui.S(8), Top0 + i * Ui.S(48), Width - Ui.S(16), Ui.S(45)); }
-        Rectangle NewRect() { return new Rectangle(Ui.S(8), Top0 + Items.Count * Ui.S(48) + Ui.S(7), Width - Ui.S(16), Ui.S(34)); }
-
-        public int HitIndex(Point p)
-        {
-            if (p.Y < Ui.S(32)) return -1;
-            for (int i = 0; i < Items.Count; i++) if (ItemRect(i).Contains(p)) return i;
-            return -1;
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            int h = HitIndex(e.Location); bool n = NewRect().Contains(e.Location) && e.Y >= Ui.S(32);
-            if (h != _hover || n != _hoverNew) { _hover = h; _hoverNew = n; Invalidate(); }
-            base.OnMouseMove(e);
-        }
-        protected override void OnMouseLeave(EventArgs e) { _hover = -1; _hoverNew = false; base.OnMouseLeave(e); }
-
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            int h = HitIndex(e.Location);
-            if (h >= 0 && h != _sel) { _sel = h; Invalidate(); if (SelectionChanged != null) SelectionChanged(this, EventArgs.Empty); }
-            else if (h < 0 && e.Button == MouseButtons.Left && _hoverNew && NewClicked != null) NewClicked(this, EventArgs.Empty);
-            base.OnMouseDown(e);
-        }
-
-        protected override void OnMouseWheel(MouseEventArgs e)
-        {
-            int content = Ui.S(36) + Items.Count * Ui.S(48) + Ui.S(48);
-            _scroll = Math.Max(0, Math.Min(Math.Max(0, content - Height), _scroll - e.Delta / 3));
-            Invalidate();
-            base.OnMouseWheel(e);
-        }
-
-        public void ScrollTo(int i)
-        {
-            var r = ItemRect(i);
-            if (r.Bottom > Height) _scroll += r.Bottom - Height + Ui.S(48);
-            if (r.Top < Ui.S(36)) _scroll = Math.Max(0, _scroll - (Ui.S(36) - r.Top));
-            Invalidate();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.Clear(BackColor); Ui.Hq(g);
-            Ui.Text_(g, Header, Ui.Label9, new Rectangle(Ui.S(16), Ui.S(12), Width, Ui.S(18)), Ui.Sub, TextFormatFlags.Left);
-            g.SetClip(new Rectangle(0, Ui.S(32), Width, Height));
-            if (Items.Count == 0)
-                Ui.Text_(g, EmptyText, Ui.Small, new Rectangle(Ui.S(16), Ui.S(38) + Ui.S(48) / 2 - Ui.S(18), Width, Ui.S(16)), Ui.Sub, TextFormatFlags.Left);
-            for (int i = 0; i < Items.Count; i++)
-            {
-                var r = ItemRect(i);
-                bool sel = i == _sel;
-                if (sel) Ui.Fill(g, Ui.Selected, r, Ui.S(7));
-                else if (i == _hover) Ui.Fill(g, Ui.Hover, r, Ui.S(7));
-                Ui.Text_(g, Items[i].Title, sel ? Ui.BodySemi : Ui.Body, new Rectangle(r.X + Ui.S(10), r.Y + Ui.S(5), r.Width - Ui.S(16), Ui.S(20)), Ui.Text, TextFormatFlags.Left);
-                Ui.Text_(g, Items[i].Sub, Ui.Small, new Rectangle(r.X + Ui.S(10), r.Y + Ui.S(25), r.Width - Ui.S(16), Ui.S(16)), sel ? Ui.SubSel : Ui.Sub, TextFormatFlags.Left);
-            }
-            var nr = NewRect();
-            if (_hoverNew) Ui.Fill(g, Ui.Hover, nr, Ui.S(7));
-            using (var pen = new Pen(_hoverNew ? Ui.DashedText : Ui.Dashed) { DashStyle = DashStyle.Dash })
-            using (var path = Ui.Round(new RectangleF(nr.X + 0.5f, nr.Y + 0.5f, nr.Width - 1.5f, nr.Height - 1.5f), Ui.S(7)))
-                g.DrawPath(pen, path);
-            int gw = TextRenderer.MeasureText(Ui.GlyphAdd, Ui.Icon, Size.Empty, TextFormatFlags.NoPadding).Width;
-            Ui.Text_(g, Ui.GlyphAdd, Ui.Icon, new Rectangle(nr.X + Ui.S(10), nr.Y, gw + 2, nr.Height), Ui.DashedText, TextFormatFlags.VerticalCenter);
-            Ui.Text_(g, NewText, Ui.Label9, new Rectangle(nr.X + Ui.S(10) + gw + Ui.S(7), nr.Y, nr.Width, nr.Height), Ui.DashedText, TextFormatFlags.VerticalCenter);
-        }
     }
 }
