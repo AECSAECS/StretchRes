@@ -19,15 +19,17 @@ namespace StretchRes
             return Color.FromArgb(Convert.ToInt32(h.Substring(0, 2), 16), Convert.ToInt32(h.Substring(2, 2), 16), Convert.ToInt32(h.Substring(4, 2), 16));
         }
 
-        public static readonly Color Bg = Hex("121318"), TitleBar = Hex("0d0e12"), Side = Hex("17181e"), Card = Hex("1c1d24"),
-            CardHover = Hex("25262f"), Hover = Hex("1f2028"), Selected = Hex("2a2550"), Accent = Hex("534ab7"), AccentHover = Hex("6158c8"),
-            Text = Hex("e6e6ea"), Muted = Hex("8d8f99"), Sub = Hex("7d7f89"), SubSel = Hex("afa9ec"), SegText = Hex("b9bbc4"),
-            Dashed = Hex("3a3c47"), DashedText = Hex("9a9ca6"), BadgeBg = Hex("142f2a"), BadgeText = Hex("5dcaa5"),
-            Danger = Hex("f09595"), Ok = Hex("5dcaa5");
+        // Palette of mockup B ("compact flyout"): neutral dark with a blue accent.
+        public static readonly Color Bg = Hex("1f1f1f"), TitleBar = Hex("1a1a1a"), Card = Hex("2b2b2b"), CardHover = Hex("333333"),
+            Selected = Hex("383838"), Border = Hex("3d3d3d"), Button = Hex("323232"), ButtonHover = Hex("3a3a3a"),
+            Accent = Hex("4c9bff"), AccentHover = Hex("6aadff"), OnAccent = Hex("0b1a2e"),
+            Text = Hex("ffffff"), Muted = Hex("a0a0a0"), Sub = Hex("a0a0a0"), SegText = Hex("ffffff"),
+            Dashed = Hex("3d3d3d"), Danger = Hex("ff9a9a");
 
+        // 13 px body, 12 px labels, 11 px small, 24 px big value (at 96 dpi).
         public static readonly Font Body = new Font("Segoe UI", 9.75f), BodySemi = new Font("Segoe UI Semibold", 9.75f),
             Label9 = new Font("Segoe UI", 9f), Small = new Font("Segoe UI", 8.25f), Title = new Font("Segoe UI Semibold", 13.5f),
-            Value = new Font("Segoe UI Semibold", 12f);
+            Value = new Font("Segoe UI Semibold", 12f), Big = new Font("Segoe UI Semibold", 18f);
 
         static Font _icon;
         public static Font Icon
@@ -146,123 +148,126 @@ namespace StretchRes
 
     class FlatButton : UiControl
     {
-        public Color Fill = Ui.Card, HoverFill = Ui.CardHover;
+        public Color Fill = Ui.Button, HoverFill = Ui.ButtonHover, Border = Color.Empty;
         public string Glyph;
         public bool Bold;
-        public FlatButton() { ForeColor = Ui.SegText; }
+        public int Radius = 6;
+        public FlatButton() { ForeColor = Ui.Text; }
         protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = Begin(e);
-            Ui.Fill(g, Hot ? HoverFill : Fill, ClientRectangle, Ui.S(8));
+            Ui.Fill(g, Hot && Enabled ? HoverFill : Fill, ClientRectangle, Ui.S(Radius));
+            if (Border != Color.Empty)
+                using (var pen = new Pen(Border))
+                using (var p = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Ui.S(Radius)))
+                    g.DrawPath(pen, p);
+            var fg = Enabled ? ForeColor : Ui.Muted;
             var font = Bold ? Ui.BodySemi : Ui.Body;
             var ts = TextRenderer.MeasureText(Text, font, Size.Empty, TextFormatFlags.NoPadding);
             int gw = 0, gap = 0;
-            if (!string.IsNullOrEmpty(Glyph)) { gw = TextRenderer.MeasureText(Glyph, Ui.Icon, Size.Empty, TextFormatFlags.NoPadding).Width; gap = Ui.S(7); }
+            if (!string.IsNullOrEmpty(Glyph)) { gw = TextRenderer.MeasureText(Glyph, Ui.Icon, Size.Empty, TextFormatFlags.NoPadding).Width; gap = string.IsNullOrEmpty(Text) ? 0 : Ui.S(7); }
             int x = (Width - (gw + gap + ts.Width)) / 2;
-            if (gw > 0) Ui.Text_(g, Glyph, Ui.Icon, new Rectangle(x, 0, gw + 2, Height), ForeColor, TextFormatFlags.VerticalCenter);
-            Ui.Text_(g, Text, font, new Rectangle(x + gw + gap, 0, ts.Width + 4, Height), ForeColor, TextFormatFlags.VerticalCenter);
+            if (gw > 0) Ui.Text_(g, Glyph, Ui.Icon, new Rectangle(x, 0, gw + 2, Height), fg, TextFormatFlags.VerticalCenter);
+            if (!string.IsNullOrEmpty(Text)) Ui.Text_(g, Text, font, new Rectangle(x + gw + gap, 0, ts.Width + 4, Height), fg, TextFormatFlags.VerticalCenter);
         }
     }
 
-    class Segmented : UiControl
+    /// <summary>44 px list row: radio dot, title, small meta text on the right, optional delete button.</summary>
+    class ResRow : UiControl
     {
-        public string[] Items = new string[0];
-        int _sel, _hover = -1;
-        public event EventHandler SelectedIndexChanged;
-        public int SelectedIndex
+        public string Title = "", Meta = "";
+        public bool Checked, CanDelete;
+        public event EventHandler DeleteClicked;
+        bool hotDel;
+
+        Rectangle DelRect { get { int s = Ui.S(32); return new Rectangle(Width - Ui.S(4) - s, (Height - s) / 2, s, s); } }
+
+        protected override void OnMouseMove(MouseEventArgs e)
         {
-            get { return _sel; }
-            set { if (_sel != value) { _sel = value; Invalidate(); } }
+            bool h = CanDelete && DelRect.Contains(e.Location);
+            if (h != hotDel) { hotDel = h; Invalidate(); }
+            base.OnMouseMove(e);
         }
-        Rectangle Seg(int i)
+        protected override void OnMouseLeave(EventArgs e) { hotDel = false; base.OnMouseLeave(e); }
+        protected override void OnClick(EventArgs e)
         {
-            int pad = Ui.S(3), n = Math.Max(Items.Length, 1);
-            int w = (Width - pad * 2 - pad * (n - 1)) / n;
-            return new Rectangle(pad + i * (w + pad), pad, w, Height - pad * 2);
-        }
-        int Hit(Point p) { for (int i = 0; i < Items.Length; i++) if (Seg(i).Contains(p)) return i; return -1; }
-        protected override void OnMouseMove(MouseEventArgs e) { int h = Hit(e.Location); if (h != _hover) { _hover = h; Invalidate(); } base.OnMouseMove(e); }
-        protected override void OnMouseLeave(EventArgs e) { _hover = -1; base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            int h = Hit(e.Location);
-            if (h >= 0 && h != _sel) { _sel = h; Invalidate(); if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty); }
-            base.OnMouseDown(e);
+            var me = e as MouseEventArgs;
+            if (CanDelete && me != null && DelRect.Contains(me.Location)) { if (DeleteClicked != null) DeleteClicked(this, EventArgs.Empty); return; }
+            base.OnClick(e);
         }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = Begin(e);
-            Ui.Fill(g, Ui.Card, ClientRectangle, Ui.S(8));
-            for (int i = 0; i < Items.Length; i++)
+            if (Checked || Hot) Ui.Fill(g, Checked ? Ui.Selected : Ui.CardHover, ClientRectangle, Ui.S(6));
+            int d = Ui.S(16), x = Ui.S(12), y = (Height - d) / 2;
+            if (Checked)
             {
-                var r = Seg(i);
-                if (i == _sel) Ui.Fill(g, Ui.Accent, r, Ui.S(6));
-                else if (i == _hover) Ui.Fill(g, Ui.CardHover, r, Ui.S(6));
-                Ui.Text_(g, Items[i], Ui.Label9, r, i == _sel ? Color.White : Ui.SegText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                using (var b = new SolidBrush(Ui.Accent)) g.FillEllipse(b, x, y, d, d);
+                int h = Ui.S(6);
+                using (var b = new SolidBrush(Ui.Selected)) g.FillEllipse(b, x + (d - h) / 2f, y + (d - h) / 2f, h, h);
+            }
+            else using (var pen = new Pen(Ui.Muted, Ui.S(1.5f))) g.DrawEllipse(pen, x + 0.75f, y + 0.75f, d - 1.5f, d - 1.5f);
+
+            int right = CanDelete ? DelRect.Left - Ui.S(4) : Width - Ui.S(12);
+            int mw = TextRenderer.MeasureText(Meta, Ui.Small, Size.Empty, TextFormatFlags.NoPadding).Width;
+            Ui.Text_(g, Meta, Ui.Small, new Rectangle(right - mw, 0, mw + 2, Height), Ui.Muted, TextFormatFlags.VerticalCenter);
+            int tx = x + d + Ui.S(12);
+            Ui.Text_(g, Title, Checked ? Ui.BodySemi : Ui.Body, new Rectangle(tx, 0, right - mw - tx - Ui.S(8), Height), Ui.Text, TextFormatFlags.VerticalCenter);
+            if (CanDelete)
+            {
+                var r = DelRect;
+                if (hotDel) Ui.Fill(g, Ui.ButtonHover, r, Ui.S(6));
+                Ui.Text_(g, Ui.GlyphDelete, Ui.Icon, r, hotDel ? Ui.Text : Ui.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
         }
     }
 
-    /// <summary>Wide card that opens a menu: big value on the left, a hint below it, a chevron on the right.</summary>
-    class DropButton : UiControl
+    /// <summary>36 px number field: card fill, 1 px border, 2 px accent underline while focused.</summary>
+    class Field : Control
     {
-        string _sub = "";
-        public string Sub { get { return _sub; } set { _sub = value ?? ""; Invalidate(); } }
+        public readonly TextBox Box;
+        public Field()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Ui.Card, ForeColor = Ui.Text, Font = Ui.Body, MaxLength = 5 };
+            Box.KeyPress += (s, e) => { if (!char.IsDigit(e.KeyChar) && !char.IsControl(e.KeyChar)) e.Handled = true; };
+            Box.GotFocus += (s, e) => Invalidate();
+            Box.LostFocus += (s, e) => Invalidate();
+            Controls.Add(Box);
+            Cursor = Cursors.IBeam;
+            Click += (s, e) => Box.Focus();
+        }
+        public int Value { get { int v; return int.TryParse(Box.Text, out v) ? v : 0; } set { Box.Text = value.ToString(); } }
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            Box.SetBounds(Ui.S(10), (Height - Box.PreferredHeight) / 2, Width - Ui.S(20), Box.PreferredHeight);
+            base.OnLayout(e);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Parent != null ? Parent.BackColor : Ui.Bg); Ui.Hq(g);
+            Ui.Fill(g, Ui.Border, ClientRectangle, Ui.S(6));
+            Ui.Fill(g, Ui.Card, new Rectangle(1, 1, Width - 2, Height - 2), Ui.S(5));
+            if (Box.Focused)
+                using (var b = new SolidBrush(Ui.Accent)) g.FillRectangle(b, Ui.S(4), Height - Ui.S(2), Width - Ui.S(8), Ui.S(2));
+        }
+    }
+
+    /// <summary>36 px dropdown-style button: text on the left, chevron on the right, 1 px border.</summary>
+    class SelectButton : UiControl
+    {
         protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = Begin(e);
-            Ui.Fill(g, Hot ? Ui.CardHover : Ui.Card, ClientRectangle, Ui.S(8));
-            int pad = Ui.S(14);
-            Ui.Text_(g, Text, Ui.Value, new Rectangle(pad, Ui.S(7), Width - pad * 3, Ui.S(24)), Ui.Text, TextFormatFlags.Left);
-            Ui.Text_(g, _sub, Ui.Small, new Rectangle(pad, Ui.S(31), Width - pad * 3, Ui.S(16)), Ui.Sub, TextFormatFlags.Left);
-            Ui.Text_(g, Ui.GlyphDown, Ui.Icon, new Rectangle(Width - pad - Ui.S(14), 0, Ui.S(16), Height), Ui.SegText, TextFormatFlags.VerticalCenter);
+            Ui.Fill(g, Ui.Border, ClientRectangle, Ui.S(6));
+            Ui.Fill(g, Hot ? Ui.CardHover : Ui.Card, new Rectangle(1, 1, Width - 2, Height - 2), Ui.S(5));
+            int pad = Ui.S(12);
+            Ui.Text_(g, Text, Ui.Body, new Rectangle(pad, 0, Width - pad * 3, Height), Ui.Text, TextFormatFlags.VerticalCenter);
+            Ui.Text_(g, Ui.GlyphDown, Ui.Icon, new Rectangle(Width - pad - Ui.S(14), 0, Ui.S(16), Height), Ui.Muted, TextFormatFlags.VerticalCenter);
         }
-    }
-
-    /// <summary>Rounded card with a caption and an editable number (e.g. "Width / 1440").</summary>
-    class StatCard : RoundPanel
-    {
-        readonly TextBox box;
-        int _value;
-        public event EventHandler Committed;
-
-        public StatCard(string caption, string suffix)
-        {
-            Controls.Add(new Label { Text = caption, Font = Ui.Small, ForeColor = Ui.Sub, BackColor = Ui.Card, AutoSize = true, Location = new Point(Ui.S(11), Ui.S(8)) });
-            box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Ui.Card, ForeColor = Ui.Text, Font = Ui.Value, Location = new Point(Ui.S(11), Ui.S(27)), Width = Ui.S(suffix == null ? 120 : 44), MaxLength = 5 };
-            box.KeyPress += (s, e) => { if (!char.IsDigit(e.KeyChar) && !char.IsControl(e.KeyChar)) e.Handled = true; };
-            box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Commit(); } };
-            box.Leave += (s, e) => Commit();
-            Controls.Add(box);
-            if (suffix != null)
-            {
-                var suf = new Label { Text = suffix.Trim(), Font = Ui.Value, ForeColor = Ui.Text, BackColor = Ui.Card, AutoSize = true, Location = new Point(Ui.S(11) + box.Width, Ui.S(27)), Padding = Padding.Empty, Margin = Padding.Empty };
-                Controls.Add(suf);
-                box.TextChanged += (s, e) =>
-                {
-                    int tw = TextRenderer.MeasureText(box.Text.Length > 0 ? box.Text : "0", Ui.Value, Size.Empty, TextFormatFlags.NoPadding).Width;
-                    box.Width = tw + Ui.S(2);
-                    suf.Left = box.Right; // the Label's own left padding gives the natural space
-                };
-            }
-            Cursor = Cursors.IBeam;
-            Click += (s, e) => box.Focus();
-        }
-
-        public int Value { get { return _value; } set { _value = value; box.Text = value.ToString(); } }
-
-        void Commit()
-        {
-            int v;
-            if (!int.TryParse(box.Text, out v)) { box.Text = _value.ToString(); return; }
-            if (v == _value) return;
-            int old = _value; _value = v;
-            if (Committed != null) Committed(this, EventArgs.Empty);
-            if (_value == old) box.Text = old.ToString(); // rejected by handler
-        }
-
-        public void Reject(int old) { _value = old; box.Text = old.ToString(); }
     }
 }

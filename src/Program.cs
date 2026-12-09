@@ -22,7 +22,8 @@ namespace StretchRes
                 using (var f = new MainForm())
                 {
                     f.Show(); Application.DoEvents(); System.Threading.Thread.Sleep(300); Application.DoEvents();
-                    using (var bmp = new System.Drawing.Bitmap(f.ClientSize.Width, f.ClientSize.Height))
+                    // DrawToBitmap includes the title bar and borders, so capture the whole window.
+                    using (var bmp = new System.Drawing.Bitmap(f.Width, f.Height))
                     {
                         f.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height));
                         bmp.Save(args[1], System.Drawing.Imaging.ImageFormat.Png);

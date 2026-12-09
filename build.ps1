@@ -9,7 +9,8 @@ $src = Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object { $_.
 $common = @('/nologo', '/codepage:65001','/optimize+', '/platform:x64', '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll')
 
 $guiSrc = $src | Where-Object { $_ -notmatch 'Cli\.cs$' }
-& $csc @common /target:winexe "/out:$out\StretchRes.exe" $guiSrc
+$icon = Join-Path $root 'assets\StretchRes.ico'
+& $csc @common /target:winexe "/win32icon:$icon" "/out:$out\StretchRes.exe" $guiSrc
 if ($LASTEXITCODE -ne 0) { throw 'GUI build failed' }
 
 $cliSrc = $src | Where-Object { $_ -notmatch '(MainForm|Ui)\.cs$' }
