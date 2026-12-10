@@ -176,15 +176,24 @@ namespace StretchRes
             return x <= 32 && y <= 32 ? x + ":" + y : "";
         }
 
-        /// <summary>The panel's native mode: the largest resolution at its highest refresh rate.</summary>
+        /// <summary>The panel's native mode: the monitor's preferred (EDID) resolution at its highest refresh rate.
+        /// Falls back to the largest listed resolution if Windows can't report it.</summary>
         Mode NativeMode()
         {
+            var pref = Native.GetPreferredMode(display.GdiName);
+            var modes = Native.GetModes(display.GdiName);
             var best = new Mode();
-            foreach (var m in Native.GetModes(display.GdiName))
+            foreach (var m in modes)
             {
+                if (pref.Width > 0)
+                {
+                    if (m.Width == pref.Width && m.Height == pref.Height && m.Hz > best.Hz) best = m;
+                    continue;
+                }
                 long a = (long)m.Width * m.Height, b = (long)best.Width * best.Height;
                 if (a > b || (a == b && m.Hz > best.Hz)) best = m;
             }
+            if (best.Width == 0 && pref.Width > 0) best = pref;
             return best;
         }
 

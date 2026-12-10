@@ -219,6 +219,32 @@ namespace StretchRes
             return d;
         }
 
+        /// <summary>The monitor's preferred (EDID native) resolution via CCD, or a zero Mode if unavailable.
+        /// Unlike "largest mode in the list" this ignores DSR / GPU-scaled modes above native.</summary>
+        public static Mode GetPreferredMode(string gdi)
+        {
+            var res = new Mode();
+            byte[] p, m; uint np, nm;
+            if (!QueryPaths(out p, out np, out m, out nm)) return res;
+            for (int i = 0; i < np; i++)
+            {
+                if (!string.Equals(SourceGdiName(p, i), gdi, StringComparison.OrdinalIgnoreCase)) continue;
+                // DISPLAYCONFIG_TARGET_PREFERRED_MODE = header(20) + width(4) + height(4) + pad(4) + VIDEO_SIGNAL_INFO(48) = 80
+                var pkt = new byte[80];
+                BitConverter.GetBytes(3).CopyTo(pkt, 0);        // GET_TARGET_PREFERRED_MODE
+                BitConverter.GetBytes(80).CopyTo(pkt, 4);
+                Array.Copy(p, i * PATH_SIZE + 20, pkt, 8, 8);   // target adapter LUID
+                Array.Copy(p, i * PATH_SIZE + 28, pkt, 16, 4);  // target id
+                if (DisplayConfigGetDeviceInfo(pkt) != 0) return res;
+                res.Width = BitConverter.ToInt32(pkt, 20);
+                res.Height = BitConverter.ToInt32(pkt, 24);
+                uint num = BitConverter.ToUInt32(pkt, 48), den = BitConverter.ToUInt32(pkt, 52);
+                res.Hz = den != 0 ? (int)Math.Round((double)num / den) : 0;
+                return res;
+            }
+            return res;
+        }
+
         // DISPLAYCONFIG_SCALING: IDENTITY=1, CENTERED=2, STRETCHED=3, ASPECTRATIOCENTEREDMAX=4
         public static string CcdGetScaling(string gdi)
         {
