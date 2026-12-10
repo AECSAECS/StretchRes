@@ -26,7 +26,9 @@ namespace StretchRes
     [StructLayout(LayoutKind.Sequential)]
     public struct NV_TIMING_INPUT
     {
-        public uint version, width, height; public float rr; public uint flag; public int type;
+        // NV_TIMING_FLAG is 12 bytes under MSVC: {isInterlaced:4, reserved0:12}, a union of 8-bit fields,
+        // then scaling:8, each in its own NvU32 unit. NV_TIMING_INPUT is therefore 32 bytes.
+        public uint version, width, height; public float rr; public uint flag0, flag1, flag2; public int type;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -66,6 +68,7 @@ namespace StretchRes
             ID_GetDisplayConfig = 0x11abccf8, ID_SetDisplayConfig = 0x5d8cf8de;
 
         const int NVAPI_END_ENUMERATION = -7;
+        const int NVAPI_INCOMPATIBLE_STRUCT_VERSION = -9;
         const int NV_TIMING_OVERRIDE_CVT_RB = 6;
 
         static QueryInterfaceFn _qi;
@@ -101,7 +104,7 @@ namespace StretchRes
         {
             // Guard against marshalling mismatches with the C headers.
             if (Marshal.SizeOf(typeof(NV_TIMING)) != 96 || Marshal.SizeOf(typeof(NV_CUSTOM_DISPLAY)) != 144 ||
-                Marshal.SizeOf(typeof(NV_TIMING_INPUT)) != 24)
+                Marshal.SizeOf(typeof(NV_TIMING_INPUT)) != 32)
                 throw new NvException("Internal error: NVAPI struct sizes do not match the SDK.");
         }
 
@@ -134,14 +137,25 @@ namespace StretchRes
         {
             var input = new NV_TIMING_INPUT
             {
-                version = Ver(24, 1), width = (uint)w, height = (uint)h, rr = hz, flag = 0, type = NV_TIMING_OVERRIDE_CVT_RB
+                version = Ver(32, 1), width = (uint)w, height = (uint)h, rr = hz, type = NV_TIMING_OVERRIDE_CVT_RB
             };
-            IntPtr pIn = Marshal.AllocHGlobal(24), pT = Marshal.AllocHGlobal(96);
+            IntPtr pIn = Marshal.AllocHGlobal(32), pT = Marshal.AllocHGlobal(96);
             try
             {
                 Marshal.StructureToPtr(input, pIn, false);
                 for (int i = 0; i < 96; i++) Marshal.WriteByte(pT, i, 0);
-                Check(Fn<GetTimingFn>(ID_GetTiming)(id, pIn, pT), "GetTiming (CVT-RB)");
+                var getTiming = Fn<GetTimingFn>(ID_GetTiming);
+                int r = getTiming(id, pIn, pT);
+                if (r == NVAPI_INCOMPATIBLE_STRUCT_VERSION)
+                {
+                    // Fallback: packed 4-byte flag (24-byte struct), in case a driver expects it.
+                    for (int i = 16; i < 32; i++) Marshal.WriteByte(pIn, i, 0);
+                    Marshal.WriteInt32(pIn, 0, (int)Ver(24, 1));
+                    Marshal.WriteInt32(pIn, 20, NV_TIMING_OVERRIDE_CVT_RB);
+                    for (int i = 0; i < 96; i++) Marshal.WriteByte(pT, i, 0);
+                    r = getTiming(id, pIn, pT);
+                }
+                Check(r, "GetTiming (CVT-RB)");
                 var cd = new NV_CUSTOM_DISPLAY
                 {
                     version = Ver(144, 1), width = (uint)w, height = (uint)h, depth = 32, colorFormat = 0,
