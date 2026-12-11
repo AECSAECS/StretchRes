@@ -271,7 +271,11 @@ namespace StretchRes
 
         void DoAdd()
         {
+            // AMD: 60 Hz is enough (with GPU scaling the driver offers it at every panel rate; it refuses high-rate
+            // custom timings anyway). NVIDIA saves a custom mode only at the rate it was created with, so use the
+            // panel's native rate there (Controller falls back to 60 Hz if the driver refuses it).
             int w = fW.Value, h = fH.Value, hz = 60;
+            if (display != null && display.Vendor == GpuVendor.Nvidia) { int n = NativeMode().Hz; if (n > 0) hz = n; }
             if (w < 320 || w > 16384 || h < 200 || h > 16384) { Status("Width 320–16384, height 200–16384.", true); return; }
             Busy(() =>
             {

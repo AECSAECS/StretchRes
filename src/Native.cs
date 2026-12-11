@@ -219,6 +219,24 @@ namespace StretchRes
             return d;
         }
 
+        public class Layout { public byte[] Paths, Modes; public uint NumPaths, NumModes; }
+
+        /// <summary>Captures the active multi-monitor layout (which displays are on, positions, primary, modes).</summary>
+        public static Layout SnapshotLayout()
+        {
+            byte[] p, m; uint np, nm;
+            if (!QueryPaths(out p, out np, out m, out nm)) return null;
+            return new Layout { Paths = p, Modes = m, NumPaths = np, NumModes = nm };
+        }
+
+        /// <summary>Re-applies a layout from SnapshotLayout. Returns false if it could not be applied.</summary>
+        public static bool RestoreLayout(Layout l)
+        {
+            if (l == null) return false;
+            return SetDisplayConfig(l.NumPaths, l.Paths, l.NumModes, l.Modes,
+                SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE | SDC_ALLOW_CHANGES) == 0;
+        }
+
         /// <summary>The monitor's preferred (EDID native) resolution via CCD, or a zero Mode if unavailable.
         /// Unlike "largest mode in the list" this ignores DSR / GPU-scaled modes above native.</summary>
         public static Mode GetPreferredMode(string gdi)

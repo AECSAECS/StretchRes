@@ -44,16 +44,33 @@ namespace StretchRes
                     return string.Format("Added custom resolution {0}x{1} @ {2} Hz ({3} timing).", w, h, hz, Amd.LastStrategy);
                 case GpuVendor.Nvidia:
                     {
-                        // NVIDIA can only save a custom mode after trying it on the hardware,
-                        // so the screen switches briefly; the desktop is restored afterwards.
+                        // NVIDIA can only save a custom mode after trying it on the hardware, so the screen
+                        // switches briefly. The trial can disturb a multi-monitor layout (the display drops out
+                        // and another one becomes primary), so the whole layout is snapshotted and put back.
                         var old = Native.GetCurrentMode(d.GdiName);
-                        Nvidia.TryCustom(d.GdiName, w, h, hz);
-                        bool keep = confirm == null || confirm();
-                        if (!keep) { Nvidia.RevertCustom(d.GdiName); return "Reverted; the custom resolution was not saved."; }
-                        Nvidia.SaveCustom(d.GdiName);
-                        System.Threading.Thread.Sleep(500);
-                        Native.SetMode(d.GdiName, old.Width, old.Height, old.Hz, true);
-                        return string.Format("Saved custom resolution {0}x{1} @ {2} Hz.", w, h, hz);
+                        var layout = Native.SnapshotLayout();
+                        string note = "";
+                        try
+                        {
+                            try { Nvidia.TryCustom(d.GdiName, w, h, hz); }
+                            catch (NvException)
+                            {
+                                if (hz == 60) throw;
+                                Nvidia.TryCustom(d.GdiName, w, h, 60);
+                                note = " (driver refused " + hz + " Hz)";
+                                hz = 60;
+                            }
+                            bool keep = confirm == null || confirm();
+                            if (!keep) { Nvidia.RevertCustom(d.GdiName); return "Reverted; the custom resolution was not saved."; }
+                            Nvidia.SaveCustom(d.GdiName);
+                        }
+                        finally
+                        {
+                            System.Threading.Thread.Sleep(500);
+                            if (!Native.RestoreLayout(layout))
+                                Native.SetMode(d.GdiName, old.Width, old.Height, old.Hz, true);
+                        }
+                        return string.Format("Saved custom resolution {0}x{1} @ {2} Hz{3}.", w, h, hz, note);
                     }
                 default:
                     throw new Exception("Custom resolutions need an AMD or NVIDIA GPU (this display is on " + d.AdapterName + ").");
