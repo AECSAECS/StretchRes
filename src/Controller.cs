@@ -220,9 +220,9 @@ namespace StretchRes
                     {
                         var t = c.timing;
                         bool listed = Native.GetModes(d.GdiName).Exists(m => m.Width == c.width && m.Height == c.height);
-                        sb.AppendLine(string.Format("  Custom: {0}x{1} @ {2} Hz  total {3}x{4}  pclk {5} kHz  hfreq {6:0.0} kHz  in Windows list: {7}",
+                        sb.AppendLine(string.Format("  Custom: {0}x{1} @ {2} Hz  signal {8}x{9} total {3}x{4}  pclk {5} kHz  hfreq {6:0.0} kHz  in Windows list: {7}",
                             c.width, c.height, t.etc.rr, t.HTotal, t.VTotal, t.pclk * 10,
-                            t.HTotal > 0 ? t.pclk * 10.0 / t.HTotal : 0, listed ? "yes" : "NO"));
+                            t.HTotal > 0 ? t.pclk * 10.0 / t.HTotal : 0, listed ? "yes" : "NO", t.HVisible, t.VVisible));
                     }
                 }
                 catch (Exception ex) { sb.AppendLine("  NVAPI: " + ex.Message); }

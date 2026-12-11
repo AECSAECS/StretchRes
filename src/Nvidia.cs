@@ -146,20 +146,19 @@ namespace StretchRes
         }
 
         /// <summary>
-        /// Keeps the panel's native signal (same totals and pixel clock, so the same scan rates) and only shrinks
-        /// the active area. A fresh CVT-RB timing at a high refresh rate can exceed the monitor's EDID range limits,
-        /// and the driver then hides the mode from Windows even though it was saved.
+        /// GPU-scaled custom mode: the desktop is w x h, but the signal sent to the monitor is the panel's native
+        /// timing, completely unchanged (the GPU scales the image to it). This matches what the NVIDIA Control Panel
+        /// saves with GPU scaling on, and the driver lists such modes in Windows. A timing whose active area differs
+        /// from the panel's (CVT-RB, or native totals with a shrunk active area) is hidden from Windows instead.
         /// </summary>
-        static bool NativeBlanking(uint id, int w, int h, int nw, int nh, int hz, out NV_CUSTOM_DISPLAY cd)
+        static bool NativeScaled(uint id, int w, int h, int nw, int nh, int hz, out NV_CUSTOM_DISPLAY cd)
         {
             cd = new NV_CUSTOM_DISPLAY();
-            if (nw <= 0 || nh <= 0 || w > nw || h > nh) return false;
+            if (nw <= 0 || nh <= 0) return false;
             NV_TIMING t;
             if (!TryGetTiming(id, nw, nh, hz, NV_TIMING_OVERRIDE_EDID, out t) &&
                 !TryGetTiming(id, nw, nh, hz, NV_TIMING_OVERRIDE_AUTO, out t)) return false;
             if (t.HVisible != nw || t.VVisible != nh || t.pclk == 0) return false;
-            if (w + t.HFrontPorch + t.HSyncWidth >= t.HTotal || h + t.VFrontPorch + t.VSyncWidth >= t.VTotal) return false;
-            t.HVisible = (ushort)w; t.VVisible = (ushort)h;   // the extra blanking goes to the back porch
             cd = MakeCustom(w, h, t);
             return true;
         }
@@ -221,8 +220,8 @@ namespace StretchRes
         {
             uint id = DisplayId(gdiName);
             NV_CUSTOM_DISPLAY cd;
-            if (NativeBlanking(id, w, h, nativeW, nativeH, hz, out cd) && TryApply(id, cd) == 0)
-            { LastStrategy = "native timing"; return; }
+            if (NativeScaled(id, w, h, nativeW, nativeH, hz, out cd) && TryApply(id, cd) == 0)
+            { LastStrategy = "GPU-scaled native"; return; }
             Check(TryApply(id, BuildCustom(id, w, h, hz)), "TryCustomDisplay");
             LastStrategy = "CVT-RB";
         }
