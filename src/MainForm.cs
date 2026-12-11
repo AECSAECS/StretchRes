@@ -213,7 +213,13 @@ namespace StretchRes
                     // Keep the panel's refresh rate if the resolution offers it, otherwise use its highest.
                     foreach (var m in Native.GetModes(display.GdiName))
                         if (m.Width == w && m.Height == h && (m.Hz == cur.Hz || (hz != cur.Hz && m.Hz > hz))) hz = m.Hz;
-                    if (hz == 0) { Status(w + "×" + h + " isn't in Windows' list yet. Sign out and back in.", true); return; }
+                    if (hz == 0)
+                    {
+                        Status(display.Vendor == GpuVendor.Nvidia
+                            ? "Windows doesn't list " + w + "×" + h + ". Delete it and add it again. If it persists, run StretchResCli diag."
+                            : w + "×" + h + " isn't in Windows' list yet. Sign out and back in.", true);
+                        return;
+                    }
                 }
                 if (cur.Width == w && cur.Height == h && cur.Hz == hz) return;
                 // Not saved to the registry: a restart or sign-out also returns to normal.

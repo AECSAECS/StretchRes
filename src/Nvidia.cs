@@ -69,7 +69,7 @@ namespace StretchRes
 
         const int NVAPI_END_ENUMERATION = -7;
         const int NVAPI_INCOMPATIBLE_STRUCT_VERSION = -9;
-        const int NV_TIMING_OVERRIDE_CVT_RB = 6;
+        const int NV_TIMING_OVERRIDE_AUTO = 1, NV_TIMING_OVERRIDE_EDID = 2, NV_TIMING_OVERRIDE_CVT_RB = 6;
 
         static QueryInterfaceFn _qi;
         static string _initError;
@@ -133,11 +133,54 @@ namespace StretchRes
 
         static T ToStruct<T>(IntPtr p) { return (T)Marshal.PtrToStructure(p, typeof(T)); }
 
+        /// <summary>Which timing the last successful TryCustom used (for status/diagnostics).</summary>
+        public static string LastStrategy = "";
+
+        static NV_CUSTOM_DISPLAY MakeCustom(int w, int h, NV_TIMING t)
+        {
+            return new NV_CUSTOM_DISPLAY
+            {
+                version = Ver(144, 1), width = (uint)w, height = (uint)h, depth = 32, colorFormat = 0,
+                srcX = 0, srcY = 0, srcW = 1, srcH = 1, xRatio = 1, yRatio = 1, timing = t, flags = 0
+            };
+        }
+
+        /// <summary>
+        /// Keeps the panel's native signal (same totals and pixel clock, so the same scan rates) and only shrinks
+        /// the active area. A fresh CVT-RB timing at a high refresh rate can exceed the monitor's EDID range limits,
+        /// and the driver then hides the mode from Windows even though it was saved.
+        /// </summary>
+        static bool NativeBlanking(uint id, int w, int h, int nw, int nh, int hz, out NV_CUSTOM_DISPLAY cd)
+        {
+            cd = new NV_CUSTOM_DISPLAY();
+            if (nw <= 0 || nh <= 0 || w > nw || h > nh) return false;
+            NV_TIMING t;
+            if (!TryGetTiming(id, nw, nh, hz, NV_TIMING_OVERRIDE_EDID, out t) &&
+                !TryGetTiming(id, nw, nh, hz, NV_TIMING_OVERRIDE_AUTO, out t)) return false;
+            if (t.HVisible != nw || t.VVisible != nh || t.pclk == 0) return false;
+            if (w + t.HFrontPorch + t.HSyncWidth >= t.HTotal || h + t.VFrontPorch + t.VSyncWidth >= t.VTotal) return false;
+            t.HVisible = (ushort)w; t.VVisible = (ushort)h;   // the extra blanking goes to the back porch
+            cd = MakeCustom(w, h, t);
+            return true;
+        }
+
+        static bool TryGetTiming(uint id, int w, int h, int hz, int type, out NV_TIMING t)
+        {
+            t = new NV_TIMING();
+            try { t = GetTiming(id, w, h, hz, type); return true; }
+            catch (NvException) { return false; }
+        }
+
         static NV_CUSTOM_DISPLAY BuildCustom(uint id, int w, int h, int hz)
+        {
+            return MakeCustom(w, h, GetTiming(id, w, h, hz, NV_TIMING_OVERRIDE_CVT_RB));
+        }
+
+        static NV_TIMING GetTiming(uint id, int w, int h, int hz, int type)
         {
             var input = new NV_TIMING_INPUT
             {
-                version = Ver(32, 1), width = (uint)w, height = (uint)h, rr = hz, type = NV_TIMING_OVERRIDE_CVT_RB
+                version = Ver(32, 1), width = (uint)w, height = (uint)h, rr = hz, type = type
             };
             IntPtr pIn = Marshal.AllocHGlobal(32), pT = Marshal.AllocHGlobal(96);
             try
@@ -151,34 +194,37 @@ namespace StretchRes
                     // Fallback: packed 4-byte flag (24-byte struct), in case a driver expects it.
                     for (int i = 16; i < 32; i++) Marshal.WriteByte(pIn, i, 0);
                     Marshal.WriteInt32(pIn, 0, (int)Ver(24, 1));
-                    Marshal.WriteInt32(pIn, 20, NV_TIMING_OVERRIDE_CVT_RB);
+                    Marshal.WriteInt32(pIn, 20, type);
                     for (int i = 0; i < 96; i++) Marshal.WriteByte(pT, i, 0);
                     r = getTiming(id, pIn, pT);
                 }
-                Check(r, "GetTiming (CVT-RB)");
-                var cd = new NV_CUSTOM_DISPLAY
-                {
-                    version = Ver(144, 1), width = (uint)w, height = (uint)h, depth = 32, colorFormat = 0,
-                    srcX = 0, srcY = 0, srcW = 1, srcH = 1, xRatio = 1, yRatio = 1,
-                    timing = ToStruct<NV_TIMING>(pT), flags = 0
-                };
-                return cd;
+                Check(r, "GetTiming (type " + type + ")");
+                return ToStruct<NV_TIMING>(pT);
             }
             finally { Marshal.FreeHGlobal(pIn); Marshal.FreeHGlobal(pT); }
         }
 
-        /// <summary>Applies the custom resolution on the hardware (trial). Call SaveCustom or RevertCustom next.</summary>
-        public static void TryCustom(string gdiName, int w, int h, int hz)
+        static int TryApply(uint id, NV_CUSTOM_DISPLAY cd)
         {
-            uint id = DisplayId(gdiName);
-            var cd = BuildCustom(id, w, h, hz);
             IntPtr p = Marshal.AllocHGlobal(144);
             try
             {
                 Marshal.StructureToPtr(cd, p, false);
-                Check(Fn<TryCustomFn>(ID_TryCustomDisplay)(new[] { id }, 1, p), "TryCustomDisplay");
+                return Fn<TryCustomFn>(ID_TryCustomDisplay)(new[] { id }, 1, p);
             }
             finally { Marshal.FreeHGlobal(p); }
+        }
+
+        /// <summary>Applies the custom resolution on the hardware (trial). Call SaveCustom or RevertCustom next.
+        /// Prefers the panel's native timing with a smaller active area, then falls back to CVT-RB.</summary>
+        public static void TryCustom(string gdiName, int w, int h, int hz, int nativeW, int nativeH)
+        {
+            uint id = DisplayId(gdiName);
+            NV_CUSTOM_DISPLAY cd;
+            if (NativeBlanking(id, w, h, nativeW, nativeH, hz, out cd) && TryApply(id, cd) == 0)
+            { LastStrategy = "native timing"; return; }
+            Check(TryApply(id, BuildCustom(id, w, h, hz)), "TryCustomDisplay");
+            LastStrategy = "CVT-RB";
         }
 
         public static void SaveCustom(string gdiName)

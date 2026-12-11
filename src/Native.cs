@@ -229,6 +229,15 @@ namespace StretchRes
             return new Layout { Paths = p, Modes = m, NumPaths = np, NumModes = nm };
         }
 
+        /// <summary>True if both snapshots describe the same displays, positions and modes.</summary>
+        public static bool SameLayout(Layout a, Layout b)
+        {
+            if (a == null || b == null || a.NumPaths != b.NumPaths || a.NumModes != b.NumModes) return false;
+            for (int i = 0; i < a.Paths.Length; i++) if (a.Paths[i] != b.Paths[i]) return false;
+            for (int i = 0; i < a.Modes.Length; i++) if (a.Modes[i] != b.Modes[i]) return false;
+            return true;
+        }
+
         /// <summary>Re-applies a layout from SnapshotLayout. Returns false if it could not be applied.</summary>
         public static bool RestoreLayout(Layout l)
         {

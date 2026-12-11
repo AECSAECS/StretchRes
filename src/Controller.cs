@@ -49,14 +49,15 @@ namespace StretchRes
                         // and another one becomes primary), so the whole layout is snapshotted and put back.
                         var old = Native.GetCurrentMode(d.GdiName);
                         var layout = Native.SnapshotLayout();
+                        var nat = Native.GetPreferredMode(d.GdiName);
                         string note = "";
                         try
                         {
-                            try { Nvidia.TryCustom(d.GdiName, w, h, hz); }
+                            try { Nvidia.TryCustom(d.GdiName, w, h, hz, nat.Width, nat.Height); }
                             catch (NvException)
                             {
                                 if (hz == 60) throw;
-                                Nvidia.TryCustom(d.GdiName, w, h, 60);
+                                Nvidia.TryCustom(d.GdiName, w, h, 60, nat.Width, nat.Height);
                                 note = " (driver refused " + hz + " Hz)";
                                 hz = 60;
                             }
@@ -67,10 +68,11 @@ namespace StretchRes
                         finally
                         {
                             System.Threading.Thread.Sleep(500);
-                            if (!Native.RestoreLayout(layout))
+                            // Each mode set blanks the screens, so only re-apply what actually changed.
+                            if (!Native.SameLayout(layout, Native.SnapshotLayout()) && !Native.RestoreLayout(layout))
                                 Native.SetMode(d.GdiName, old.Width, old.Height, old.Hz, true);
                         }
-                        return string.Format("Saved custom resolution {0}x{1} @ {2} Hz{3}.", w, h, hz, note);
+                        return string.Format("Saved custom resolution {0}x{1} @ {2} Hz ({3} timing){4}.", w, h, hz, Nvidia.LastStrategy, note);
                     }
                 default:
                     throw new Exception("Custom resolutions need an AMD or NVIDIA GPU (this display is on " + d.AdapterName + ").");
@@ -212,7 +214,16 @@ namespace StretchRes
                 try
                 {
                     sb.AppendLine("  NVAPI display id: 0x" + Nvidia.DisplayId(d.GdiName).ToString("x8"));
-                    foreach (var m in ListCustom(d)) sb.AppendLine("  Custom: " + m);
+                    var pref = Native.GetPreferredMode(d.GdiName);
+                    sb.AppendLine("  Preferred (EDID) mode: " + pref);
+                    foreach (var c in Nvidia.ListCustom(d.GdiName))
+                    {
+                        var t = c.timing;
+                        bool listed = Native.GetModes(d.GdiName).Exists(m => m.Width == c.width && m.Height == c.height);
+                        sb.AppendLine(string.Format("  Custom: {0}x{1} @ {2} Hz  total {3}x{4}  pclk {5} kHz  hfreq {6:0.0} kHz  in Windows list: {7}",
+                            c.width, c.height, t.etc.rr, t.HTotal, t.VTotal, t.pclk * 10,
+                            t.HTotal > 0 ? t.pclk * 10.0 / t.HTotal : 0, listed ? "yes" : "NO"));
+                    }
                 }
                 catch (Exception ex) { sb.AppendLine("  NVAPI: " + ex.Message); }
             }
